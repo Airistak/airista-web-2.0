@@ -48,7 +48,7 @@
       z-index: 0;
     }
 
-    /* Gambar Background (.jpg / .png / .jpeg / .gif) */
+    /* 2 Layer Gambar untuk Transisi Fade In / Fade Out Halus */
     .bg-image {
       position: absolute;
       inset: 0;
@@ -57,24 +57,12 @@
       object-fit: cover;
       border-radius: inherit;
       z-index: 0;
-      pointer-events: none;
-    }
-
-    /* Video Background */
-    .bg-video {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      border-radius: inherit;
-      z-index: 0;
       opacity: 0;
-      transition: opacity 0.4s ease;
+      transition: opacity 1s ease-in-out;
       pointer-events: none;
     }
 
-    .bg-video.is-ready {
+    .bg-image.is-active {
       opacity: 1;
     }
 
@@ -124,12 +112,17 @@
       padding: 6px 8px;
       margin: -6px -8px;
       pointer-events: auto;
-      transition: color 0.25s ease;
+      transition: color 0.25s ease, opacity 0.4s ease;
     }
 
     .bg-sauce:hover {
       color: #ffffff;
       text-decoration: underline;
+    }
+
+    .bg-sauce.is-hidden {
+      opacity: 0;
+      pointer-events: none;
     }
 
     /* Lapisan konten yang mengalir di atas background sticky */
@@ -230,7 +223,6 @@
       transition-delay: 0.25s;
     }
 
-    /* Wrapper link "gt old web" di tengah, lebih dekat ke area tombol */
     .reveal-old-web {
       margin-top: 26px;
       text-align: center;
@@ -409,20 +401,15 @@
 
   <div class="seamless-wrapper" id="seamlessWrapper">
     <div class="sticky-bg">
-      <!-- Gambar Background otomatis cek bg.jpg -> bg.png -> bg.jpeg -> bg.gif -->
-      <img class="bg-image" id="bgImage" src="bg.jpg" alt="">
-
-      <!-- Video Background -->
-      <video class="bg-video" id="bgVideo" autoplay loop muted playsinline webkit-playsinline preload="auto">
-        <source src="bg.mp4" type="video/mp4">
-        <source src="bg.webm" type="video/webm">
-      </video>
+      <!-- 2 Layer Gambar untuk Transisi Crossfade -->
+      <img class="bg-image is-active" id="bgImgA" alt="">
+      <img class="bg-image" id="bgImgB" alt="">
 
       <div class="bg-overlay"></div>
       <h1 class="brand-title">AIRISTA</h1>
 
       <!-- Link sumber gambar di pojok kiri bawah dalam kotak BG -->
-      <a href="https://www.pixiv.net/en/artworks/150613334" target="_blank" rel="noopener noreferrer" class="bg-sauce">sauce?</a>
+      <a href="https://www.pixiv.net/en/artworks/150613334" target="_blank" rel="noopener noreferrer" class="bg-sauce" id="bgSauce">sauce?</a>
     </div>
 
     <div class="sections-content">
@@ -491,44 +478,126 @@
   <script>
     const seamlessWrapper = document.getElementById('seamlessWrapper');
     const glassSection = document.getElementById('glassSection');
-    const bgVideo = document.getElementById('bgVideo');
-    const bgImage = document.getElementById('bgImage');
+    const bgImgA = document.getElementById('bgImgA');
+    const bgImgB = document.getElementById('bgImgB');
+    const bgSauce = document.getElementById('bgSauce');
 
-    // Auto-fallback ekstensi gambar: bg.jpg -> bg.png -> bg.jpeg -> bg.gif
-    const fallbackImages = ['bg.jpg', 'bg.png', 'bg.jpeg', 'bg.gif'];
-    let imgIndex = 0;
+    const IMAGE_EXTENSIONS = ['jpg', 'png', 'jpeg', 'webp', 'gif'];
+    const SLIDE_INTERVAL_MS = 5000; // Ganti gambar setiap 5 detik
 
-    bgImage.addEventListener('error', () => {
-      imgIndex++;
-      if (imgIndex < fallbackImages.length) {
-        bgImage.src = fallbackImages[imgIndex];
+    // Cek file gambar mana yang ada di folder bg/
+    function findExistingImage(candidates) {
+      return new Promise((resolve) => {
+        let idx = 0;
+        function tryNext() {
+          if (idx >= candidates.length) {
+            resolve(null);
+            return;
+          }
+          const testImg = new Image();
+          const src = candidates[idx++];
+          testImg.onload = () => resolve(src);
+          testImg.onerror = tryNext;
+          testImg.src = src;
+        }
+        tryNext();
+      });
+    }
+
+    function updateSauceLink(url) {
+      if (url && url !== '-') {
+        bgSauce.href = url;
+        bgSauce.classList.remove('is-hidden');
       } else {
-        bgImage.style.display = 'none';
-      }
-    });
-
-    // Tampilkan video hanya jika file video ada & siap diputar
-    function showVideo() {
-      bgVideo.classList.add('is-ready');
-    }
-
-    if (bgVideo.readyState >= 2) {
-      showVideo();
-    } else {
-      bgVideo.addEventListener('loadeddata', showVideo);
-      bgVideo.addEventListener('playing', showVideo);
-    }
-
-    function tryPlayVideo() {
-      if (bgVideo) {
-        bgVideo.muted = true;
-        bgVideo.play().catch(() => {});
+        bgSauce.classList.add('is-hidden');
       }
     }
 
-    document.addEventListener('DOMContentLoaded', tryPlayVideo);
-    window.addEventListener('touchstart', tryPlayVideo, { once: true });
+    async function initPlaylist() {
+      let entries = [];
 
+      try {
+        const res = await fetch('sauce.txt?t=' + Date.now());
+        if (res.ok) {
+          const text = await res.text();
+          const lines = text
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line && !line.startsWith('#'));
+
+          entries = lines.map((line, index) => {
+            if (line.includes('|')) {
+              const [filePart, linkPart = ''] = line.split('|').map((s) => s.trim());
+              const imgPath = /^https?:\/\//i.test(filePart) ? filePart : `bg/${filePart}`;
+              return { candidates: [imgPath], sauce: linkPart };
+            }
+            const num = index + 1;
+            return {
+              candidates: IMAGE_EXTENSIONS.map((ext) => `bg/${num}.${ext}`),
+              sauce: line
+            };
+          });
+        }
+      } catch (err) {
+        // Fallback jika dibuka tanpa server / sauce.txt belum ada
+      }
+
+      // Cari gambar yang valid
+      const slides = [];
+      for (const entry of entries) {
+        const validSrc = await findExistingImage(entry.candidates);
+        if (validSrc) {
+          slides.push({ src: validSrc, sauce: entry.sauce });
+        }
+      }
+
+      // Fallback jika folder bg/ atau sauce.txt belum diisi
+      if (slides.length === 0) {
+        const fallbackSrc = await findExistingImage([
+          ...IMAGE_EXTENSIONS.map((ext) => `bg/1.${ext}`),
+          ...IMAGE_EXTENSIONS.map((ext) => `bg.${ext}`)
+        ]);
+        if (fallbackSrc) {
+          slides.push({
+            src: fallbackSrc,
+            sauce: 'https://www.pixiv.net/en/artworks/150613334'
+          });
+        }
+      }
+
+      if (slides.length === 0) return;
+
+      // Tampilkan gambar pertama
+      let activeLayer = bgImgA;
+      let standbyLayer = bgImgB;
+      let currentIndex = 0;
+
+      activeLayer.src = slides[0].src;
+      activeLayer.classList.add('is-active');
+      updateSauceLink(slides[0].sauce);
+
+      // Mulai playlist jika ada lebih dari 1 gambar
+      if (slides.length > 1) {
+        setInterval(() => {
+          currentIndex = (currentIndex + 1) % slides.length;
+          const nextSlide = slides[currentIndex];
+
+          standbyLayer.src = nextSlide.src;
+          standbyLayer.classList.add('is-active');
+          activeLayer.classList.remove('is-active');
+          updateSauceLink(nextSlide.sauce);
+
+          // Tukar giliran layer untuk fade berikutnya
+          const temp = activeLayer;
+          activeLayer = standbyLayer;
+          standbyLayer = temp;
+        }, SLIDE_INTERVAL_MS);
+      }
+    }
+
+    initPlaylist();
+
+    // Observer animasi Section 2
     const observer = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (entry.isIntersecting) {
